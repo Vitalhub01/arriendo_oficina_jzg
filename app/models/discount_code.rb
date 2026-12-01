@@ -35,9 +35,19 @@ class DiscountCode < ApplicationRecord
   end
 
   def within_use_limit?
-    return true if max_uses.blank?
+    remaining_global_uses.nil? || remaining_global_uses.positive?
+  end
 
-    redemptions_count < max_uses
+  def remaining_global_uses
+    return if max_uses.blank?
+
+    max_uses - redemptions_count
+  end
+
+  def remaining_uses_for_user(user_id)
+    return if max_uses_per_user.blank?
+
+    max_uses_per_user - redemptions_count_for_user(user_id)
   end
 
   def discount_cents_for(payable_cents)
@@ -51,21 +61,37 @@ class DiscountCode < ApplicationRecord
     end
   end
 
-  def reserve_redemption!(user_id:)
+  def reserve_redemption!(user_id:, count: 1)
+    count = count.to_i
+    raise ActiveRecord::RecordInvalid, self if count <= 0
+
     with_lock do
       raise ActiveRecord::RecordInvalid, self unless redeemable_at?
-      raise ActiveRecord::RecordInvalid, self unless within_user_use_limit?(user_id)
+      raise ActiveRecord::RecordInvalid, self unless redeemable_for_count?(count)
+      raise ActiveRecord::RecordInvalid, self unless within_user_use_limit?(user_id, additional_uses: count)
 
-      increment!(:redemptions_count)
+      increment!(:redemptions_count, count)
     end
   end
 
-  def release_redemption!
-    with_lock do
-      return if redemptions_count <= 0
+  def release_redemption!(count: 1)
+    count = count.to_i
+    return if count <= 0
 
-      decrement!(:redemptions_count)
+    with_lock do
+      release_count = [count, redemptions_count].min
+      return if release_count <= 0
+
+      decrement!(:redemptions_count, release_count)
     end
+  end
+
+  def redeemable_for_count?(count)
+    return false unless active?
+    return false unless Time.current >= starts_at && Time.current <= ends_at
+    return true if max_uses.blank?
+
+    redemptions_count + count.to_i <= max_uses
   end
 
   def display_discount

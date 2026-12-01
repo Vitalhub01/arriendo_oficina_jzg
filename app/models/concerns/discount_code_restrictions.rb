@@ -47,10 +47,14 @@ module DiscountCodeRestrictions
   end
 
   def applies_to_booking_schedule?(booking)
+    schedule_applies_to_interval?(booking.start_at, booking.end_at)
+  end
+
+  def schedule_applies_to_interval?(start_at, end_at)
     return true unless schedule_restricted?
 
-    zone_start = booking.start_at.in_time_zone
-    zone_end = booking.end_at.in_time_zone
+    zone_start = start_at.in_time_zone
+    zone_end = end_at.in_time_zone
 
     if weekday_restricted?
       day = SpotOffer.app_wday_from_date(zone_start.to_date)
@@ -61,23 +65,28 @@ module DiscountCodeRestrictions
 
     window_start = clock_seconds(allowed_start_time)
     window_end = clock_seconds(allowed_end_time)
-    booking_start = clock_seconds(zone_start)
-    booking_end = clock_seconds(zone_end)
+    interval_start = clock_seconds(zone_start)
+    interval_end = clock_seconds(zone_end)
 
-    booking_start >= window_start && booking_end <= window_end
+    interval_start >= window_start && interval_end <= window_end
   end
 
-  def within_user_use_limit?(user_id)
+  def applies_to_hour_slot?(booking, slot_start, slot_end)
+    applies_to_booking_space?(booking) &&
+      schedule_applies_to_interval?(slot_start, slot_end)
+  end
+
+  def within_user_use_limit?(user_id, additional_uses: 1)
     return true if max_uses_per_user.blank?
 
-    redemptions_count_for_user(user_id) < max_uses_per_user
+    redemptions_count_for_user(user_id) + additional_uses.to_i <= max_uses_per_user
   end
 
   def redemptions_count_for_user(user_id)
     bookings
       .where(renter_id: user_id)
       .where.not(status: %i[cancelled rescheduled])
-      .count
+      .sum(:promo_discount_uses)
   end
 
   def confirmed_bookings_count

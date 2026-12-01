@@ -32,7 +32,9 @@ module Bookings
       code = @booking.discount_code
       return unless code
 
-      code.release_redemption!
+      uses = @booking.promo_discount_uses.to_i
+      uses = 1 if uses <= 0
+      code.release_redemption!(count: uses)
     end
 
     def failure(message)

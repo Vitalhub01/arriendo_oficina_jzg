@@ -37,7 +37,8 @@ module Bookings
       assert_equal @code.id, @booking.discount_code_id
       assert_equal (payable * 0.1).round, @booking.promo_discount_cents
       assert_equal payable - @booking.promo_discount_cents, @booking.total_amount_cents
-      assert_equal 1, @code.reload.redemptions_count
+      assert_equal 2, @booking.reload.promo_discount_uses
+      assert_equal 2, @code.reload.redemptions_count
     end
 
     test 'rejects expired code' do
@@ -90,7 +91,8 @@ module Bookings
         status: :pending_payment,
         payment_expires_at: 30.minutes.from_now,
         booking_type: :slot_based,
-        discount_code: @code
+        discount_code: @code,
+        promo_discount_uses: 1
       )
       assert other.persisted?
 
@@ -98,6 +100,35 @@ module Bookings
 
       assert_not result.success?
       assert_includes result.errors, 'Ya alcanzaste el máximo de usos de este código'
+    end
+
+    test 'hourly booking uses one redemption per discounted hour up to user limit' do
+      @booking.update!(hours: 5, duration_minutes: 300, end_at: @booking.start_at + 5.hours)
+      @booking.update_columns(total_amount_cents: @box.default_price_per_slot_cents * 5)
+      @code.update!(discount_type: :fixed_amount, amount_cents: 1_000, percent: nil, max_uses_per_user: 4)
+
+      payable = @booking.total_amount_cents
+      result = ApplyDiscountCode.new(booking: @booking, code: 'PROMO10', actor: @renter).call
+
+      assert result.success?, result.errors.inspect
+      @booking.reload
+      assert_equal 4, @booking.promo_discount_uses
+      assert_equal 4_000, @booking.promo_discount_cents
+      assert_equal payable - 4_000, @booking.total_amount_cents
+      assert_equal 4, @code.reload.redemptions_count
+    end
+
+    test 'hourly booking applies code to every hour when user has enough uses' do
+      @code.update!(discount_type: :fixed_amount, amount_cents: 1_000, percent: nil, max_uses_per_user: 4)
+      payable = @booking.total_amount_cents
+
+      result = ApplyDiscountCode.new(booking: @booking, code: 'PROMO10', actor: @renter).call
+
+      assert result.success?
+      @booking.reload
+      assert_equal 2, @booking.promo_discount_uses
+      assert_equal 2_000, @booking.promo_discount_cents
+      assert_equal payable - 2_000, @booking.total_amount_cents
     end
   end
 end

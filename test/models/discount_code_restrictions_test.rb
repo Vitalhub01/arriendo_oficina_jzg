@@ -45,6 +45,7 @@ class DiscountCodeRestrictionsTest < ActiveSupport::TestCase
     Booking.create!(
       booking.attributes.except('id').merge(
         discount_code: code,
+        promo_discount_uses: 1,
         payment_expires_at: 30.minutes.from_now,
         total_amount_cents: 3000
       )
